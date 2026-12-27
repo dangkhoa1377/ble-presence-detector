@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BLE Presence & Proximity Detector</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        body { background-color: #f4f6f9; color: #1e293b; padding: 24px; }
+        .container { max-width: 1100px; margin: 0 auto; }
+        .header { display: flex; justify-content: space-between; align-items: center; background: #ffffff; padding: 20px 24px; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.06); margin-bottom: 24px; }
+        .header h1 { font-size: 22px; color: #0f172a; }
+        .badge { padding: 8px 16px; border-radius: 999px; font-weight: 600; font-size: 14px; }
+        .badge.occupied { background-color: #dcfce7; color: #15803d; }
+        .badge.empty { background-color: #f1f5f9; color: #64748b; }
+        .grid { display: grid; grid-template-columns: 1fr 1.4fr; gap: 24px; }
+        .card { background: #ffffff; padding: 20px; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.06); }
+        .card h2 { font-size: 17px; margin-bottom: 16px; padding-bottom: 10px; border-bottom: 1px solid #e2e8f0; display: flex; justify-content: space-between; }
+        table { width: 100%; border-collapse: collapse; font-size: 14px; }
+        th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid #f1f5f9; }
+        th { color: #64748b; font-weight: 600; }
+        .tag-arrival { background: #dcfce7; color: #15803d; padding: 3px 8px; border-radius: 6px; font-weight: 600; font-size: 12px; }
+        .tag-departure { background: #fee2e2; color: #b91c1c; padding: 3px 8px; border-radius: 6px; font-weight: 600; font-size: 12px; }
+        .mono { font-family: Consolas, monospace; color: #475569; }
+        .empty-msg { color: #94a3b8; font-style: italic; padding: 16px 0; text-align: center; }
+        @media (max-width: 800px) { .grid { grid-template-columns: 1fr; } }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <div>
+                <h1>BLE Presence & Proximity Detector</h1>
+            </div>
+            <div id="roomBadge" class="badge empty">Đang tải...</div>
+        </div>
+
+        <div class="grid">
+            <div class="card">
+                <h2>
+                    <span>Thiết bị trong phòng</span>
+                    <span id="inRoomCount" style="color: #2563eb;">0</span>
+                </h2>
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Nhãn</th>
+                            <th>Địa chỉ MAC</th>
+                            <th>EMA RSSI</th>
+                        </tr>
+                    </thead>
+                    <tbody id="presentTableBody">
+                        <tr><td colspan="3" class="empty-msg">Chưa có dữ liệu</td></tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="card">
+                <h2>
+                    <span>Lịch sử sự kiện (20 log gần nhất)</span>
+                </h2>
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Thời gian</th>
+                            <th>Thiết bị</th>
+                            <th>Sự kiện</th>
+                            <th>RSSI</th>
+                        </tr>
+                    </thead>
+                    <tbody id="logsTableBody">
+                        <tr><td colspan="4" class="empty-msg">Chưa có dữ liệu</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        async function fetchStatus() {
+            try {
+                const res = await fetch('/api/status');
+                const data = await res.json();
+
+                const count = data.in_room_count || 0;
+                document.getElementById('inRoomCount').textContent = count;
+
+                const badge = document.getElementById('roomBadge');
+                if (count > 0) {
+                    badge.textContent = `Có ${count} thiết bị trong phòng`;
+                    badge.className = 'badge occupied';
+                } else {
+                    badge.textContent = 'Phòng đang trống';
+                    badge.className = 'badge empty';
+                }
+
+                const presentBody = document.getElementById('presentTableBody');
+                if (!data.present_devices || data.present_devices.length === 0) {
+                    presentBody.innerHTML = '<tr><td colspan="3" class="empty-msg">Không có thiết bị nào trong phòng</td></tr>';
+                } else {
+                    presentBody.innerHTML = data.present_devices.map(dev => `
+                        <tr>
+                            <td><strong>${dev.label}</strong></td>
+                            <td class="mono">${dev.mac_address}</td>
+                            <td>${Number(dev.last_rssi).toFixed(1)} dBm</td>
+                        </tr>
+                    `).join('');
+                }
+
+                const logsBody = document.getElementById('logsTableBody');
+                if (!data.recent_logs || data.recent_logs.length === 0) {
+                    logsBody.innerHTML = '<tr><td colspan="4" class="empty-msg">Chưa có lịch sử ra/vào</td></tr>';
+                } else {
+                    logsBody.innerHTML = data.recent_logs.map(log => {
+                        const tagClass = log.event_type === 'ARRIVAL' ? 'tag-arrival' : 'tag-departure';
+                        return `
+                            <tr>
+                                <td class="mono" style="font-size:12px;">${log.created_at}</td>
+                                <td><strong>${log.label}</strong><br><span class="mono" style="font-size:12px;">${log.mac_address}</span></td>
+                                <td><span class="${tagClass}">${log.event_type}</span></td>
+                                <td>${Number(log.rssi).toFixed(1)} dBm</td>
+                            </tr>
+                        `;
+                    }).join('');
+                }
+            } catch (err) {
+                console.error('Lỗi cập nhật trạng thái:', err);
+            }
+        }
+
+        fetchStatus();
+        setInterval(fetchStatus, 2000);
+    </script>
+</body>
+</html>
